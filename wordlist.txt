@@ -1,0 +1,8 @@
+admin
+123456
+password
+root
+toor
+admin123
+qwerty
+kali
