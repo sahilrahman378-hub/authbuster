@@ -3,21 +3,25 @@ import paramiko
 import argparse
 import sys
 import ftplib
-import threading
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from colorama import init, Fore, Style
 
 # Initialize colorama for colored terminal output
 init(autoreset=True)
 
-# Global lock for printing safely from multiple threads
-print_lock = threading.Lock()
+# CRITICAL FIX: Disable Paramiko's default logging to stop the red tracebacks!
+logging.getLogger("paramiko").setLevel(logging.CRITICAL)
+logging.getLogger("paramiko.transport").setLevel(logging.CRITICAL)
+
 found_creds = []
 
 def try_ssh_login(ip, username, password):
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     try:
-        ssh.connect(ip, port=22, username=username, password=password, timeout=3)
+        # Added banner_timeout to prevent connection drops
+        ssh.connect(ip, port=22, username=username, password=password, timeout=5, banner_timeout=5)
         return True
     except Exception:
         return False
@@ -26,7 +30,7 @@ def try_ssh_login(ip, username, password):
 
 def try_ftp_login(ip, username, password):
     try:
-        ftp = ftplib.FTP(ip, timeout=3)
+        ftp = ftplib.FTP(ip, timeout=5)
         ftp.login(username, password)
         ftp.quit()
         return True
@@ -40,15 +44,13 @@ def attempt_login(ip, protocol, username, password):
     elif protocol.lower() == "ftp":
         success = try_ftp_login(ip, username, password)
 
-    with print_lock:
-        if success:
-            print(f"{Fore.GREEN}[+] SUCCESS! {protocol.upper()} | {username}:{password}{Style.RESET_ALL}")
-            found_creds.append(f"{protocol.upper()} | {username}:{password}")
-            # Save to file instantly
-            with open("found_creds.txt", "a") as f:
-                f.write(f"{ip} -> {protocol.upper()} | {username}:{password}\n")
-        else:
-            print(f"{Fore.RED}[-] Failed: {password}{Style.RESET_ALL}")
+    if success:
+        print(f"{Fore.GREEN}[+] SUCCESS! {protocol.upper()} | {username}:{password}{Style.RESET_ALL}")
+        found_creds.append(f"{protocol.upper()} | {username}:{password}")
+        with open("found_creds.txt", "a") as f:
+            f.write(f"{ip} -> {protocol.upper()} | {username}:{password}\n")
+    else:
+        print(f"{Fore.RED}[-] Failed: {password}{Style.RESET_ALL}")
 
 def main():
     parser = argparse.ArgumentParser(description="AuthBuster V2 - Multi-Protocol Credential Auditor")
@@ -72,23 +74,12 @@ def main():
         print(f"{Fore.RED}[!] Wordlist not found: {args.wordlist}{Style.RESET_ALL}")
         sys.exit(1)
 
-    print(f"[*] Loaded {len(passwords)} passwords. Starting Multithreaded Audit...\n")
+    print(f"[*] Loaded {len(passwords)} passwords. Starting Audit...\n")
 
-    threads = []
-    # Using 5 threads to speed up the process without crashing the local server
-    for password in passwords:
-        t = threading.Thread(target=attempt_login, args=(args.target, args.protocol, args.user, password))
-        threads.append(t)
-        t.start()
-        
-        # Limit to 5 concurrent threads to avoid SSH banner errors
-        if len(threads) >= 5:
-            for thread in threads:
-                thread.join()
-            threads = []
-
-    for thread in threads:
-        thread.join()
+    # Reduced threads to 2 to prevent SSH server from blocking the connection
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        for password in passwords:
+            executor.submit(attempt_login, args.target, args.protocol, args.user, password)
 
     print(f"\n{Fore.CYAN}[*] Audit Complete.{Style.RESET_ALL}")
     if found_creds:
